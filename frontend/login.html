@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smilage - Smile and Age Detection</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            margin: 20px;
+        }
+        form {
+            max-width: 300px;
+            margin: 0 auto;
+        }
+        input {
+            display: block;
+            width: 100%;
+            margin: 10px 0;
+            padding: 10px;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+        }
+        #message {
+            margin-top: 20px;
+        }
+        video {
+            border: 1px solid #ccc;
+            width: 640px;
+            height: 480px;
+        }
+        canvas {
+            display: none;
+        }
+        #results {
+            margin-top: 20px;
+            font-size: 18px;
+        }
+        #selfie {
+            margin-top: 20px;
+            max-width: 320px;
+        }
+        #auth {
+            display: block;
+        }
+        #app {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="auth">
+        <h1>Login to Smilage</h1>
+        <form id="loginForm">
+            <input type="text" id="username" placeholder="Username" required>
+            <input type="password" id="password" placeholder="Password" required>
+            <button type="submit">Login</button>
+        </form>
+        <div id="message"></div>
+        <p>Don't have an account? <a href="signup.html">Signup</a></p>
+    </div>
+    <div id="app">
+        <h1>Smilage - Smile and Age Detection</h1>
+        <button id="logout">Logout</button>
+        <video id="video" autoplay></video>
+        <canvas id="canvas"></canvas>
+        <br>
+        <button id="capture">Capture Frame</button>
+        <div id="results"></div>
+        <img id="selfie" alt="Selfie" style="display: none;">
+    </div>
+    <script>
+        const authDiv = document.getElementById('auth');
+        const appDiv = document.getElementById('app');
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const resultsDiv = document.getElementById('results');
+        const selfieImg = document.getElementById('selfie');
+        const captureBtn = document.getElementById('capture');
+        const logoutBtn = document.getElementById('logout');
+
+        // Check authentication on load
+        fetch('http://localhost:5000/check_auth', {
+            credentials: 'include'
+        })
+            .then(response => response.json())
+            .then(data => {
+                if (data.authenticated) {
+                    showApp();
+                } else {
+                    showAuth();
+                }
+            })
+            .catch(err => {
+                console.error('Error checking auth:', err);
+                showAuth();
+            });
+
+        function showAuth() {
+            authDiv.style.display = 'block';
+            appDiv.style.display = 'none';
+        }
+
+        function showApp() {
+            authDiv.style.display = 'none';
+            appDiv.style.display = 'block';
+            initVideo();
+        }
+
+        // Access webcam
+        function initVideo() {
+            navigator.mediaDevices.getUserMedia({ video: true })
+                .then(stream => {
+                    video.srcObject = stream;
+                })
+                .catch(err => {
+                    console.error('Error accessing webcam:', err);
+                    resultsDiv.innerHTML = 'Error accessing webcam.';
+                });
+        }
+
+        // Logout
+        logoutBtn.addEventListener('click', () => {
+            fetch('http://localhost:5000/logout', {
+                credentials: 'include'
+            })
+                .then(response => response.json())
+                .then(data => {
+                    showAuth();
+                })
+                .catch(err => {
+                    console.error('Error logging out:', err);
+                });
+        });
+
+        // Capture frame and send to backend
+        captureBtn.addEventListener('click', () => {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0);
+            canvas.toBlob(blob => {
+                const formData = new FormData();
+                formData.append('image', blob, 'frame.jpg');
+
+                fetch('http://localhost:5000/predict', {
+                    method: 'POST',
+                    credentials: 'include',
+                    body: formData
+                })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.error) {
+                        resultsDiv.innerHTML = `Error: ${data.error}`;
+                    } else {
+                        resultsDiv.innerHTML = `Smile: ${data.smile}<br>Age: ${data.age}`;
+                        if (data.smile === 'Smiling') {
+                            // Auto-save selfie
+                            const link = document.createElement('a');
+                            link.download = 'selfie.jpg';
+                            link.href = canvas.toDataURL();
+                            link.click();
+                            selfieImg.src = canvas.toDataURL();
+                            selfieImg.style.display = 'block';
+                        } else {
+                            selfieImg.style.display = 'none';
+                        }
+                    }
+                })
+                .catch(err => {
+                    console.error('Error:', err);
+                    resultsDiv.innerHTML = 'Error processing image.';
+                });
+            });
+        });
+
+        // Optional: Auto-capture every 5 seconds
+        setInterval(() => {
+            if (video.srcObject && appDiv.style.display !== 'none') {
+                captureBtn.click();
+            }
+        }, 5000);
+
+        document.getElementById('loginForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            fetch('http://localhost:5000/login', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                credentials: 'include',
+                body: JSON.stringify({ username, password })
+            })
+            .then(response => response.json())
+            .then(data => {
+                document.getElementById('message').innerHTML = data.message || data.error;
+                if (data.message === 'Login successful') {
+                    showApp();
+                }
+            })
+            .catch(err => {
+                console.error('Error:', err);
+                document.getElementById('message').innerHTML = 'Error logging in.';
+            });
+        });
+    </script>
+</body>
+</html>
